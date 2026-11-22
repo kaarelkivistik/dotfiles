@@ -21,6 +21,10 @@ if [ "$_df_shell" = zsh ] && ! (( $+functions[compdef] )); then
   autoload -Uz compinit && compinit
 fi
 
+# zsh: emacs keybindings. Without this, zsh picks vi mode whenever EDITOR or
+# VISUAL contains "vi" (EDITOR=nvim below, inherited by every nested shell).
+[ "$_df_shell" = zsh ] && bindkey -e
+
 # --- history ----------------------------------------------------------------
 HISTSIZE=100000
 if [ "$_df_shell" = zsh ]; then
