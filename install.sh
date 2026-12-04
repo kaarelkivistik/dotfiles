@@ -309,6 +309,8 @@ link_configs() {
   link starship/starship.toml "$CONFIG/starship.toml"
   link readline/inputrc "$HOME/.inputrc"
   link lazygit/config.yml "$(lazygit_config_dir)/config.yml"
+  link lazygit/light.yml  "$(lazygit_config_dir)/light.yml"
+  link lazygit/dark.yml   "$(lazygit_config_dir)/dark.yml"
   link ghostty/config  "$CONFIG/ghostty/config"
   link claude/statusline.sh "$HOME/.claude/statusline.sh"
   link git/wt-pick      "$BIN/wt-pick"

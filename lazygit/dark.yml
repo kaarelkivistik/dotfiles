@@ -1,0 +1,4 @@
+# Added on top of config.yml by the tmux popup (prefix g), where lazygit cannot
+# ask the terminal for its background; see tmux/tmux.conf.
+gui:
+  colorScheme: dark
