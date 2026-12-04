@@ -110,6 +110,34 @@ require("lazy").setup({
     },
   },
   {
+    -- Sidebar file tree. Plain-text glyphs so it reads fine without a Nerd Font.
+    "nvim-tree/nvim-tree.lua",
+    cmd = { "NvimTreeToggle", "NvimTreeFindFile" },
+    keys = {
+      { "<leader>e", "<cmd>NvimTreeToggle<CR>", desc = "File tree" },
+      { "<leader>E", "<cmd>NvimTreeFindFile<CR>", desc = "Reveal file in tree" },
+    },
+    opts = {
+      view = { width = 35 },
+      renderer = {
+        group_empty = true,
+        icons = {
+          show = { file = false, folder = false, folder_arrow = true, git = true },
+          glyphs = {
+            folder = { arrow_closed = "▸", arrow_open = "▾" },
+            git = {
+              unstaged = "M", staged = "S", unmerged = "U", renamed = "R",
+              untracked = "?", deleted = "D", ignored = "!",
+            },
+          },
+        },
+      },
+      filters = { dotfiles = false },
+      -- Hide non-matching folders too while the live filter (f) is active.
+      live_filter = { always_show_folders = false },
+    },
+  },
+  {
     "lewis6991/gitsigns.nvim",
     event = { "BufReadPre", "BufNewFile" },
     opts = {},
