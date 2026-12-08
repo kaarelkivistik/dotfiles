@@ -3,7 +3,8 @@
 # Remembers each client's session; when the remembered one no longer exists,
 # the change came from that session being destroyed (detach-on-destroy off
 # moved the client to the most recent session), so switch the client to the
-# last session in the list instead. The scratch session is never a target.
+# last session in the list instead. The scratch session (where the hidden
+# prefix t shell waits) is never a target.
 client=$1
 session=$(tmux display-message -p -c "$client" "#{client_session}")
 key="@session_of_$(printf %s "$client" | tr -c '[:alnum:]' _)"

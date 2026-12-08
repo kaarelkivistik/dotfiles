@@ -1,20 +1,50 @@
 #!/usr/bin/env bash
-# scratch [dir]: attach to the persistent "scratch" session (prefix t), a
-# single shell that survives closing the popup. If it is already running it is
-# reused as is, wherever it is; otherwise it starts in [dir] (default: the
-# current folder, which prefix t sets to the pane's folder, or the folder
-# Claude is in for a Claude pane). `exit` ends it.
+# scratch <pane>: toggle the scratch shell (prefix t), a single persistent
+# shell shown as a floating pane over <pane>'s window. Pressing it again in
+# that window hides the shell; pressing it in another window moves it there.
+# A new shell starts in pane-dir's folder for <pane> (the pane's folder, or
+# the folder Claude is in for a Claude pane). `exit` ends it.
+#
+# The shell is a real pane of this server, not a nested tmux in a popup, so
+# copy mode, scrolling and the mouse behave as in any other pane. While
+# hidden it lives in the detached "scratch" session. Showing it swaps it with
+# a floating placeholder pane, which then keeps that session alive; hiding
+# swaps it back and kills the placeholder. Swapping leaves the tiled panes
+# untouched, where join-pane would split them and resize them.
 set -euo pipefail
-dir=${1:-$PWD}
+here=${1:?usage: scratch <pane-id>}
+here_win=$(tmux display -p -t "$here" '#{window_id}')
+size=(-x 80% -y 80% -X 10% -Y 10%)
+placeholder='exec sleep 2147483647'
 
-if ! tmux has-session -t '=scratch' 2>/dev/null; then
-  tmux new-session -d -s scratch -c "$dir"
-  tmux set-option -t '=scratch:' status off
-  # Close the popup when the shell exits, rather than switching it to another
-  # session (detach-on-destroy is off globally in tmux.conf). The trailing
-  # colon matters: set-option rejects a bare '=scratch' target.
-  tmux set-option -t '=scratch:' detach-on-destroy on
+# The shell pane is the one with the @scratch pane option set.
+read -r shell shell_win shell_session < <(
+  tmux list-panes -a -f '#{@scratch}' \
+    -F '#{pane_id} #{window_id} #{session_name}' | head -n1
+) || true
+
+hide() {
+  if ! tmux has-session -t '=scratch' 2>/dev/null; then
+    tmux new-session -d -s scratch -x 200 -y 50 "$placeholder"
+  fi
+  local holder
+  holder=$(tmux list-panes -t '=scratch:' -F '#{pane_id}' | head -n1)
+  tmux swap-pane -d -s "$shell" -t "$holder"
+  tmux kill-pane -t "$holder"
+}
+
+if [ -n "${shell:-}" ] && [ "$shell_session" != scratch ]; then
+  # Shown somewhere: hide it, and stop there if that was this window.
+  hide
+  [ "$shell_win" = "$here_win" ] && exit 0
 fi
 
-# We run inside a popup of this same server, so clear TMUX to allow attaching.
-TMUX= exec tmux attach-session -t '=scratch'
+if [ -z "${shell:-}" ]; then
+  shell=$(tmux new-pane -P -F '#{pane_id}' -t "$here" "${size[@]}" \
+    -c "$(~/.local/bin/pane-dir "$here")")
+  tmux set-option -p -t "$shell" @scratch 1
+else
+  holder=$(tmux new-pane -d -P -F '#{pane_id}' -t "$here" "${size[@]}" "$placeholder")
+  tmux swap-pane -s "$holder" -t "$shell"
+  tmux select-pane -t "$shell"
+fi
