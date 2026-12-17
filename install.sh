@@ -320,6 +320,7 @@ link_configs() {
   link tmux/spotlight   "$BIN/tmux-spotlight"
   link tmux/session     "$BIN/tmux-session"
   link tmux/session-changed "$BIN/tmux-session-changed"
+  link postgres/pgc     "$BIN/pgc"
 }
 
 # Claude Code writes its own settings.json, so point statusLine at the linked

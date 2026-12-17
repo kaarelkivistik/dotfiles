@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# pgc — connect to a local postgres/timescale container (podman or docker)
+# with pgcli (psql if pgcli is missing), reading credentials from the
+# container's environment. Set PGC_RUNTIME=podman|docker to use only one.
+#
+# Usage: pgc [-s|--psql] [-p|--pspg] [-l|--list] [container] [client args...]
+#   container   name or substring; omitted -> auto-pick / fzf
+#   -s, --psql  use psql instead of pgcli (the default when pgcli is missing)
+#   -p, --pspg  page results through pspg (default: less -S, or $PGC_PAGER)
+#   -l, --list  list candidate containers and exit
+#   pgc options go before the container; anything after it (or after --) goes
+#   to the client, e.g. `pgc -s health -c 'select now()'`, `pgc -p health -d otherdb`
+set -euo pipefail
+
+die() { echo "pgc: $*" >&2; exit 1; }
+
+client=pgcli
+use_pspg=
+args=()
+container=""
+
+while (($#)); do
+  case $1 in
+    -s|--psql) client=psql; shift ;;
+    -p|--pspg) use_pspg=1; shift ;;
+    -l|--list) list=1; shift ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; args+=("$@"); break ;;
+    -*) args+=("$@"); break ;;
+    *) container=$1; shift; args+=("$@"); break ;;
+  esac
+done
+
+runtimes=()
+for rt in ${PGC_RUNTIME:-podman docker}; do
+  command -v "$rt" >/dev/null && runtimes+=("$rt")
+done
+((${#runtimes[@]})) || die "${PGC_RUNTIME:-podman or docker} not found"
+
+if [[ $client == pgcli ]] && ! command -v pgcli >/dev/null; then
+  echo "pgc: pgcli not found, using psql" >&2
+  client=psql
+fi
+command -v "$client" >/dev/null || die "$client not found"
+[[ -z $use_pspg ]] || command -v pspg >/dev/null || die "pspg not found"
+
+# candidates: "name<TAB>runtime<TAB>image<TAB>ports" for every running
+# postgres-looking container. A runtime that isn't running (no podman
+# machine, no docker daemon) is skipped. When the docker CLI talks to
+# podman's socket both list the same containers, so dedupe on the ID
+# (short IDs are the first 12 hex chars in both) and keep the first.
+candidates() {
+  local rt
+  for rt in "${runtimes[@]}"; do
+    "$rt" ps --no-trunc --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Ports}}' 2>/dev/null |
+      awk -F'\t' -v rt="$rt" 'tolower($3) ~ /postgres|timescale|postgis|pgvector/ {print substr($1, 1, 12) "\t" $2 "\t" rt "\t" $3 "\t" $4}'
+  done | awk -F'\t' '!seen[$1]++' | cut -f2-
+}
+
+pick() {
+  column -t -s $'\t' | fzf --height=40% --reverse --prompt='container> ' | awk '{print $1 "\t" $2}'
+}
+
+if [[ ${list:-} ]]; then candidates | column -t -s $'\t'; exit 0; fi
+
+all=$(candidates)
+if [[ -n $container ]]; then
+  # exact name first, then substring
+  matches=$(awk -F'\t' -v c="$container" '$1 == c' <<<"$all")
+  [[ -n $matches ]] || matches=$(awk -F'\t' -v c="$container" 'index($1, c)' <<<"$all")
+  [[ -n $matches ]] || die "no running postgres container matching '$container'"
+else
+  matches=$all
+  [[ -n $matches ]] || die "no running postgres/timescale containers (${runtimes[*]})"
+fi
+if [[ $(grep -c . <<<"$matches") -eq 1 ]]; then
+  sel=$(cut -f1,2 <<<"$matches")
+else
+  sel=$(pick <<<"$matches") || exit 1
+  [[ -n $sel ]] || exit 1
+fi
+container=$(cut -f1 <<<"$sel")
+rt=$(cut -f2 <<<"$sel")
+
+envs=$("$rt" inspect "$container" --format '{{range .Config.Env}}{{println .}}{{end}}')
+env_of() { sed -n "s/^$1=//p" <<<"$envs" | head -1; }
+
+port=$("$rt" port "$container" 5432/tcp 2>/dev/null | head -1 | awk -F: '{print $NF}')
+[[ -n $port ]] || die "$container does not publish port 5432 to the host"
+
+user=$(env_of POSTGRES_USER); user=${user:-postgres}
+db=$(env_of POSTGRES_DB); db=${db:-$user}
+pass=$(env_of POSTGRES_PASSWORD)
+if [[ -z $pass ]]; then
+  pwfile=$(env_of POSTGRES_PASSWORD_FILE)
+  [[ -n $pwfile ]] && pass=$("$rt" exec "$container" cat "$pwfile")
+fi
+
+export PGHOST=127.0.0.1 PGPORT=$port PGUSER=$user PGDATABASE=$db
+[[ -n $pass ]] && export PGPASSWORD=$pass
+export PGAPPNAME="pgc-$client" PGGSSENCMODE=disable
+
+echo "pgc: $client${use_pspg:+ + pspg} -> $rt:$container ($user@127.0.0.1:$port/$db)" >&2
+
+# pspg command; override with PGC_PSPG. Under tmux, pspg's xterm mouse mode
+# (any-motion tracking) makes the view snap back on mouse move after a wheel scroll.
+pspg_cmd="pspg -X -b --reprint-on-exit"
+[[ -n ${TMUX:-} ]] && pspg_cmd+=" --no-xterm-mouse-mode"
+pspg_cmd=${PGC_PSPG:-$pspg_cmd}
+
+pager=${PGC_PAGER:-less -S}
+[[ -n $use_pspg ]] && pager=$pspg_cmd
+
+if [[ $client == psql ]]; then
+  export PSQL_PAGER=$pager
+  exec psql -P expanded=auto ${args[@]+"${args[@]}"}
+else
+  # pgcli honours $PAGER when its config has no `pager =`; table_format=psql suits pspg
+  export PAGER=$pager
+  # auto-vertical only for interactive sessions: pgcli 4.7.1 crashes with it in
+  # -c/-f mode (reads terminal width from a prompt that doesn't exist there)
+  auto_vertical=--auto-vertical-output
+  for a in ${args[@]+"${args[@]}"}; do
+    case $a in -c*|-f*|--command*|--file*) auto_vertical=; break ;; esac
+  done
+  exec pgcli $auto_vertical ${args[@]+"${args[@]}"}
+fi

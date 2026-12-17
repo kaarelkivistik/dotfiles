@@ -79,6 +79,7 @@ existing file is moved to `~/.dotfiles-backup/<timestamp>/` first.
 | `lazygit/config.yml` | `~/.config/lazygit/config.yml` (`~/Library/Application Support/lazygit/` on macOS) |
 | `ghostty/config` | `~/.config/ghostty/config` |
 | `claude/statusline.sh` | `~/.claude/statusline.sh` |
+| `postgres/pgc`   | `~/.local/bin/pgc` (opens pgcli or psql on a local postgres container in podman or docker, run `pgc -h`) |
 
 **Claude Code.** The status line shows the model and directory on the left
 and, right-aligned, bars for how full the context window is and how much of
