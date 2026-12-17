@@ -4,6 +4,7 @@
 # Prints the chosen worktree's path. The `wt` shell function cds into it.
 # With --tmux (prefix W), it switches to a window of this session that is
 # already in that worktree, or opens a new window there.
+# For tmux-spotlight: --list prints "path<TAB>branch" per worktree.
 set -euo pipefail
 
 tmux_mode=0
@@ -34,6 +35,11 @@ list() {
     END          { emit() }
   '
 }
+
+if [ "${1:-}" = --list ]; then
+  list
+  exit 0
+fi
 
 # The current worktree goes last, so Enter on the first line always moves you.
 here="$(git rev-parse --show-toplevel 2>/dev/null || true)"

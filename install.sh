@@ -13,7 +13,7 @@ DEFAULT_GIT_EMAIL="kaarelkivistik@gmail.com"
 
 # Pinned release tags. To upgrade a tool, bump its tag here and re-run
 # install.sh: tools whose pin changed are reinstalled. tmux-resurrect is
-# pinned in tmux/tmux.conf (tmux-fzf has no tags, so it tracks master) and lazy.nvim/plugins in nvim/lazy-lock.json.
+# pinned in tmux/tmux.conf and lazy.nvim/plugins in nvim/lazy-lock.json.
 EGET_VERSION=v1.3.4
 NVIM_VERSION=v0.12.6
 FZF_VERSION=v0.75.0
@@ -29,7 +29,6 @@ JQ_VERSION=jq-1.8.2
 YQ_VERSION=v4.54.3
 EZA_VERSION=v0.23.5
 TPM_VERSION=v3.1.0
-SESH_VERSION=v2.34.0
 
 UPDATE=0
 GIT_EMAIL=""
@@ -274,7 +273,6 @@ install_tools() {
   eget_tool ya       "$YAZI_VERSION"     sxyazi/yazi        --asset .zip "${libc[@]+"${libc[@]}"}" --file ya
   eget_tool delta    "$DELTA_VERSION"    dandavison/delta   --asset .tar.gz "${musl_x86[@]+"${musl_x86[@]}"}"
   eget_tool starship "$STARSHIP_VERSION" starship/starship  --asset .tar.gz "${libc[@]+"${libc[@]}"}"
-  eget_tool sesh     "$SESH_VERSION"     joshmedeski/sesh   --asset .tar.gz
   eget_tool jq       "$JQ_VERSION"       jqlang/jq          --asset ^osx --asset ^linux64 --asset ^attestation
   eget_tool yq       "$YQ_VERSION"       mikefarah/yq       --asset ^.tar.gz --asset ^checksums --asset ^bundle
   install_eza "${musl_x86[@]+"${musl_x86[@]}"}"
@@ -318,6 +316,8 @@ link_configs() {
   link git/wt-pick      "$BIN/wt-pick"
   link tmux/pane-dir    "$BIN/pane-dir"
   link tmux/scratch     "$BIN/tmux-scratch"
+  link tmux/claude-pick "$BIN/claude-pick"
+  link tmux/spotlight   "$BIN/tmux-spotlight"
   link tmux/session     "$BIN/tmux-session"
   link tmux/session-changed "$BIN/tmux-session-changed"
 }

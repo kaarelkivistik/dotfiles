@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# tmux-spotlight <client> <pane>: Spotlight-style search for tmux. Run from a
+# popup (prefix Space). One fuzzy list of:
+#   action   every prefix key binding, by its note (bind -N "...") or, for
+#            bindings without one, its command; running one presses the keys
+#   session  tmux sessions               -> switch to it
+#   window   windows in every session    -> switch to it
+#   claude   panes running Claude Code   -> jump to it (see claude-pick)
+#   worktree git worktrees of <pane>'s repo (its pane-dir folder)
+#                                        -> its session, as for folders
+#   folder   zoxide folders              -> its session, as prefix S makes
+# Tab / Shift-Tab cycle the list through one type at a time; spotlight
+# opens on the type last picked that way (tmux option @spotlight_kind).
+# Ctrl-d kills the highlighted session or window.
+set -euo pipefail
+
+KINDS=(all session claude worktree window action folder)
+
+# header <kind>: the kinds, <kind> highlighted and the rest dimmed.
+header() {
+  local k out="tab / shift-tab:"
+  for k in "${KINDS[@]}"; do
+    if [ "$k" = "$1" ]; then out+=$' \e[1;34m'"$k"$'\e[0m'; else out+=$' \e[2m'"$k"$'\e[0m'; fi
+  done
+  printf '%s' "$out"$'   \e[2m^d kill\e[0m'
+}
+
+# --show <kind> <file>: the rows of <kind> (or all) from <file>, coloured.
+if [ "${1:-}" = --show ]; then
+  awk -F'\t' -v k="$2" '$1 == k || k == "all" { printf "\033[34m%-9s\033[0m\t%s\t%s\n", $1, $2, $3 }' "$3"
+  exit 0
+fi
+# --cycle <+1|-1> <prompt> <file>: fzf actions to show the next/previous kind.
+if [ "${1:-}" = --cycle ]; then
+  cur=${3%> }
+  for i in "${!KINDS[@]}"; do [ "${KINDS[$i]}" = "$cur" ] && break; done
+  next=${KINDS[$(( (i + $2 + ${#KINDS[@]}) % ${#KINDS[@]} ))]}
+  tmux set -g @spotlight_kind "$next"
+  printf 'change-prompt(%s> )+change-header(%s)+reload(%s --show %s %s)+first' \
+    "$next" "$(header "$next")" "$0" "$next" "$4"
+  exit 0
+fi
+
+BIN=~/.local/bin
+
+# kind<TAB>id<TAB>label. The label is what fzf shows and searches.
+rows() {
+  local dim=$'\e[2m' off=$'\e[0m'
+  local prefix
+  prefix=$(tmux show -gv prefix)
+
+  tmux list-sessions -F "session	#{session_name}	#{session_name}  ${dim}#{session_windows} #{?#{==:#{session_windows},1},window,windows}#{?session_attached, · attached,}${off}"
+
+  "$BIN/claude-pick" --list | while IFS=$'\t' read -r pane target title dir; do
+    printf 'claude\t%s\t%s  %s%s · %s%s\n' "$pane" "$title" "$dim" "$dir" "${target%% *}" "$off"
+  done
+
+  local top
+  top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)
+  if [ -n "$top" ]; then
+    (cd "$here" && "$BIN/wt-pick" --list) | while IFS=$'\t' read -r path branch; do
+      [ "$path" = "$top" ] && branch="$branch ${dim}(here)$off"
+      printf 'worktree\t%s\t%s  %s%s%s\n' "$path" "$branch" "$dim" "${path/#$HOME/\~}" "$off"
+    done
+  fi
+
+  # Keep the "C-a <key>" prefix out of the id; long commands are cut short.
+  tmux list-keys -N -a -T prefix | while read -r _ key note; do
+    [ ${#note} -le 70 ] || note="${note:0:67}..."
+    printf 'action\t%s\t%s  %s%s %s%s\n' "$key" "$note" "$dim" "$prefix" "$key" "$off"
+  done
+
+  tmux list-windows -a -F "window	#{session_name}:#{window_index}	#{session_name}:#{window_index} #{window_name}  ${dim}#{s|^$HOME|~|:pane_current_path}${off}"
+
+  if command -v zoxide >/dev/null; then
+    zoxide query -l | while read -r dir; do
+      printf 'folder\t%s\t%s\n' "$dir" "${dir/#$HOME/\~}"
+    done
+  fi
+}
+
+# --kill <pane> <file> <prompt> <kind> <id>: Ctrl-d. Kill the session or
+# window <id>, rebuild <file> and print the fzf action that reloads it.
+if [ "${1:-}" = --kill ]; then
+  here=$("$BIN/pane-dir" "$2")
+  case $(printf '%s' "$5" | sed $'s/\e\\[[0-9;]*m//g; s/ *$//') in
+    session) tmux kill-session -t "=$6" ;;
+    window) tmux kill-window -t "$6" ;;
+    *) exit 0 ;;
+  esac
+  rows > "$3.new" && mv "$3.new" "$3"
+  printf 'reload(%s --show %s %s)' "$0" "${4%> }" "$3"
+  exit 0
+fi
+
+client=${1:?usage: tmux-spotlight <client> <pane>}
+pane=${2:?usage: tmux-spotlight <client> <pane>}
+here=$("$BIN/pane-dir" "$pane")
+
+# Build the list once; cycling types only filters this file.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+rows > "$tmp/rows"
+
+kind=$(tmux show -gqv @spotlight_kind)
+[[ " ${KINDS[*]} " == *" $kind "* ]] || kind=all
+
+choice=$("$0" --show "$kind" "$tmp/rows" | fzf \
+  --height 100% --ansi --delimiter '\t' --with-nth '1,3' --reverse \
+  --tiebreak index --prompt "$kind> " \
+  --header "$(header "$kind")" \
+  --bind "tab:transform:$0 --cycle 1 \"\$FZF_PROMPT\" $tmp/rows" \
+  --bind "shift-tab:transform:$0 --cycle -1 \"\$FZF_PROMPT\" $tmp/rows" \
+  --bind "ctrl-d:transform:$0 --kill $pane $tmp/rows \"\$FZF_PROMPT\" {1} {2}") || exit 0
+
+# sq <word>: <word> single-quoted for sh.
+sq() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+
+kind=$(printf '%s' "$choice" | cut -f1 | sed $'s/\e\\[[0-9;]*m//g; s/ *$//')
+id=$(printf '%s' "$choice" | cut -f2)
+
+case $kind in
+  session) tmux switch-client -c "$client" -t "=$id" ;;
+  window) tmux switch-client -c "$client" -t "$id" ;;
+  claude)
+    tmux switch-client -c "$client" -t "$id" \; select-window -t "$id" \; select-pane -t "$id" ;;
+  worktree | folder) "$BIN/tmux-session" "$id" "$client" ;;
+  action)
+    # The binding may open a popup, which can't while this one is open:
+    # press the keys from the server once this popup has closed. A lone ";"
+    # would end the tmux command, so escape it.
+    [ "$id" = ";" ] && id='\;'
+    tmux run-shell -b "sleep 0.1; tmux send-keys -c $(sq "$client") -K $(sq "$(tmux show -gv prefix)") $(sq "$id")" ;;
+esac

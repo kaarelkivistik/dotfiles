@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# claude-pick: fuzzy-pick a pane running Claude Code, in any session, and
+# jump to it. Run from a tmux popup (prefix a). Each row shows the pane's
+# window, Claude's session title and the folder it works in (as pane-dir
+# finds it); the preview shows the pane's latest output.
+# claude-pick --list prints the rows (pane id, window, title, folder; tab
+# separated) for tmux-spotlight.
+set -euo pipefail
+
+# Plain `claude` shows up as "claude"; the native binary under its version.
+rows=$(tmux list-panes -a -F '#{pane_id}	#{pane_current_command}	#{session_name}:#{window_index}	#{pane_title}' |
+  while IFS=$'\t' read -r pane cmd target title; do
+    [[ $cmd == claude* || $cmd =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    # Titles carry a leading status glyph such as "✳ "; it doesn't reliably
+    # tell idle from working, so drop it.
+    name=$(printf '%s' "$title" | LC_ALL=C sed 's/^[^[:alnum:]]* //')
+    dir=$(~/.local/bin/pane-dir "$pane")
+    printf '%s\t%-22s\t%s\t%s\n' "$pane" "$target" "$name" "${dir/#$HOME/\~}"
+  done)
+
+if [ "${1:-}" = --list ]; then
+  [ -z "$rows" ] || printf '%s\n' "$rows"
+  exit 0
+fi
+
+[ -n "$rows" ] || { echo "No Claude panes running."; sleep 1; exit 0; }
+
+# The preview drops trailing blank lines so the end of the output shows.
+pane=$(printf '%s\n' "$rows" | fzf \
+  --height 100% --delimiter '\t' --with-nth 2.. --reverse --prompt 'claude> ' \
+  --header 'enter: jump' \
+  --preview "tmux capture-pane -p -t {1} | awk 'NF{n=NR} {l[NR]=\$0} END{for(i=1;i<=n;i++) print l[i]}' | tail -n \$FZF_PREVIEW_LINES" \
+  --preview-window 'down,60%,border-top' |
+  cut -f1) || exit 0
+
+tmux switch-client -t "$pane" \; select-window -t "$pane" \; select-pane -t "$pane"
